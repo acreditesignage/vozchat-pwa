@@ -64,9 +64,13 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
   section.setAttribute('aria-label', 'Transmissão ao vivo');
   section.innerHTML = `
     <header class="evr-header">
-      <button type="button" data-action="exit">← Voltar ao feed</button>
+      <button type="button" data-action="exit" aria-label="Voltar ao feed" title="Voltar ao feed">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6M8 12h12"/></svg>
+      </button>
       <div><span data-live-badge class="evr-live-badge">Ao vivo</span><h1 data-title>Transmissão</h1><p data-host></p></div>
-      <button type="button" data-action="share">Compartilhar</button>
+      <button type="button" data-action="share" aria-label="Compartilhar live" title="Compartilhar live">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 11H5v9h14v-9h-2"/></svg>
+      </button>
     </header>
     <input data-share-link class="evr-share-input" aria-label="Link da live" readonly hidden>
     <div class="evr-layout">
@@ -74,11 +78,14 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
         <div class="evr-stage" aria-label="Palco">
           <div data-tiles class="evr-tiles"></div>
           <div data-stage-empty class="evr-stage-empty">Aguardando o vídeo do palco</div>
-          <figure data-verse class="evr-verse" hidden>
-            <blockquote data-verse-text></blockquote>
-            <figcaption data-verse-credit></figcaption>
-          </figure>
         </div>
+        <figure data-verse class="evr-verse" hidden>
+          <blockquote data-verse-text tabindex="0" aria-label="Passagem bíblica compartilhada"></blockquote>
+          <figcaption>
+            <span data-verse-credit></span>
+            <button type="button" data-action="clear-verse" hidden>Retirar da tela</button>
+          </figcaption>
+        </figure>
         <div data-audio-outputs hidden></div>
         <div class="evr-transport">
           <p data-status role="status">Carregando transmissão…</p>
@@ -91,17 +98,19 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
           <button type="button" data-action="accept" hidden>Aceitar convite para o palco</button>
           <p data-requested hidden>Pedido enviado. Aguarde a resposta do anfitrião.</p>
         </section>
-        <section data-devices class="evr-card" aria-label="Câmera e microfone" hidden>
-          <h2>Câmera e voz</h2>
-          <p data-device-description></p>
-          <div class="evr-actions">
-            <button type="button" data-action="microphone" aria-pressed="false">Ligar microfone</button>
-            <button type="button" data-action="camera" aria-pressed="false">Ligar câmera</button>
-          </div>
+        <section data-devices class="evr-devices" aria-label="Câmera e microfone" hidden>
+          <button type="button" data-action="microphone" aria-pressed="false" aria-label="Ligar microfone">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0Zm-3 5a6 6 0 0 0 12 0m-6 6v4m-3 0h6"/><path class="evr-device-off" d="M3 3l18 18"/></svg>
+            <span>Microfone</span>
+          </button>
+          <button type="button" data-action="camera" aria-pressed="false" aria-label="Ligar câmera">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11v12H4zm11 4 5-3v10l-5-3"/><path class="evr-device-off" d="M3 3l18 18"/></svg>
+            <span>Câmera</span>
+          </button>
+          <p data-device-description hidden></p>
         </section>
-        <section data-studio class="evr-card" aria-label="Mesa de transmissão" hidden>
-          <h2>Mesa de transmissão</h2>
-          <details>
+        <section data-studio class="evr-tools" aria-label="Ferramentas da live" hidden>
+          <details class="evr-card" name="evr-tools" data-bible-tool>
             <summary>Bíblia</summary>
             <form data-search="bible" class="evr-search">
               <label>Referência bíblica<input name="q" type="search" placeholder="João 3:16" required></label>
@@ -113,10 +122,9 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
               <blockquote data-preview-text></blockquote><figcaption data-preview-credit></figcaption>
               <button type="button" data-action="verse">Mostrar na live</button>
             </figure>
-            <button type="button" data-action="clear-verse" hidden>Retirar da tela</button>
           </details>
-          <details>
-            <summary>Música e fundo instrumental</summary>
+          <details class="evr-card" name="evr-tools">
+            <summary>Música</summary>
             <form data-search="music" class="evr-search">
               <label>Buscar no catálogo<input name="q" type="search" placeholder="Título ou artista"></label>
               <label>Categoria<select name="kind"><option value="">Todas</option><option value="music">Músicas</option><option value="instrumental">Instrumentais</option></select></label>
@@ -134,9 +142,11 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
           </details>
         </section>
       </div>
-      <aside data-people class="evr-card evr-people" aria-label="Participantes" hidden>
-        <h2>Participantes</h2>
-        <div data-roster></div>
+      <aside data-people class="evr-people" aria-label="Participantes" hidden>
+        <details class="evr-card">
+          <summary>Participantes <span data-requests-count class="evr-requests-count" hidden></span></summary>
+          <div data-roster></div>
+        </details>
         <div data-end class="evr-end" hidden>
           <button type="button" class="evr-danger" data-action="end">Encerrar live</button>
           <div data-end-confirm hidden>
@@ -191,7 +201,9 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
 
   function status(message, retry = false) {
     if (!alive) return;
-    data('status').textContent = message;
+    const output = data('status');
+    output.textContent = message;
+    output.hidden = message === 'Ao vivo';
     action('connect').hidden = !retry;
   }
 
@@ -369,6 +381,10 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     if (!live || ended) return;
     const isHost = live.role === 'host';
     data('end').hidden = !isHost;
+    const count = isHost ? live.requests?.length || 0 : 0;
+    const requestsCount = data('requests-count');
+    requestsCount.textContent = count === 1 ? '1 pedido' : `${count} pedidos`;
+    requestsCount.hidden = count === 0;
     const signature = JSON.stringify([live.role, live.stage, live.audience, live.requests]);
     if (signature === rosterSignature) return;
     rosterSignature = signature;
@@ -386,19 +402,18 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     data('studio').hidden = role !== 'host';
     data('viewer').hidden = role !== 'viewer';
     const micOn = role === 'host' ? !!microphone?.active : !!voice && !voice.isMuted;
-    action('microphone').textContent = micOn ? 'Desligar microfone' : 'Ligar microfone';
+    action('microphone').setAttribute('aria-label', micOn ? 'Desligar microfone' : 'Ligar microfone');
     action('microphone').setAttribute('aria-pressed', String(micOn));
     action('microphone').disabled = !devicesReady || busyDevices.has('microphone');
-    action('camera').textContent = camera ? 'Desligar câmera' : 'Ligar câmera';
+    action('camera').setAttribute('aria-label', camera ? 'Desligar câmera' : 'Ligar câmera');
     action('camera').setAttribute('aria-pressed', String(!!camera));
     action('camera').disabled = !devicesReady || busyDevices.has('camera');
-    data('device-description').textContent = devicesReady
-      ? 'Você escolhe quando ligar sua câmera e seu microfone.'
-      : 'Aguardando conexão com o palco…';
+    data('device-description').hidden = devicesReady;
+    data('device-description').textContent = 'Aguardando conexão com o palco…';
     action('request').hidden = !!live?.invited || !!live?.requested;
     action('accept').hidden = !live?.invited;
     data('requested').hidden = !live?.requested || !!live?.invited;
-    action('clear-verse').hidden = !live?.verse;
+    action('clear-verse').hidden = role !== 'host' || !live?.verse;
     action('music-toggle').disabled = !devicesReady || busyDevices.has('music');
     for (const button of data('music-results').querySelectorAll('button')) {
       button.disabled = !devicesReady || busyDevices.has('music');
@@ -590,6 +605,11 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
         return;
       }
       applyLive(result.live);
+      if (name === 'verse') {
+        const tool = data('bible-tool');
+        tool.open = false;
+        tool.querySelector('summary').focus({ preventScroll:true });
+      }
       const confirmations = {
         approve: 'Participação aprovada.',
         invite: 'Convite enviado.',
