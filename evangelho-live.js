@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 const END_AFTER_MS = 60_000;
-const LIVE_ROUTE = /^\/api\/evangelho\/lives(?:\/([^/]+)(?:\/(token|heartbeat|end|request|invite|accept|approve|remove|mute|verse))?)?$/;
-const HOST_ACTIONS = new Set(['end', 'invite', 'approve', 'remove', 'mute', 'verse']);
-const BODY_ACTIONS = new Set(['invite', 'approve', 'remove', 'mute', 'verse']);
+const LIVE_ROUTE = /^\/api\/evangelho\/lives(?:\/([^/]+)(?:\/(token|heartbeat|end|request|invite|accept|approve|remove|mute|unmute|verse))?)?$/;
+const HOST_ACTIONS = new Set(['end', 'invite', 'approve', 'remove', 'mute', 'unmute', 'verse']);
+const BODY_ACTIONS = new Set(['invite', 'approve', 'remove', 'mute', 'unmute', 'verse']);
+
+const micLocked = (live, id) => live.mutedGuests?.includes(id) ?? false;
 
 class LiveError extends Error {
   constructor(status, message) {
@@ -85,7 +87,8 @@ export function createLiveApi({
       ...summary,
       role,
       verse: live.verse,
-      stage: [summary.host, ...profiles(live.guests)],
+      micLocked: micLocked(live, user.id),
+      stage: [summary.host, ...profiles(live.guests).map(guest => micLocked(live, guest.id) ? { ...guest, micLocked:true } : guest)],
       audience: role === 'host' ? watching.map(person => live.invites.includes(person.id)
         ? { ...person, invited: true } : person) : watching,
       invited: live.invites.includes(user.id),
@@ -180,7 +183,7 @@ export function createLiveApi({
       const time = now();
       if (!active(live, time)) throw new LiveError(410, 'Esta live já foi encerrada.');
       if (role !== 'viewer') {
-        await livekit.promote(room, identity);
+        await livekit.promote(room, identity, { microphone:!micLocked(live, user.id) });
         publishReady = true;
       }
       if (!presence.has(live.id)) presence.set(live.id, new Map());
@@ -268,10 +271,22 @@ export function createLiveApi({
       case 'remove': {
         return revokeGuest(live, target(live, body?.profileId));
       }
-      case 'mute': {
+      case 'mute':
+      case 'unmute': {
         const id = target(live, body?.profileId);
         if (!live.guests.includes(id)) throw new LiveError(409, 'Este perfil não está no palco.');
-        await livekit.mute(liveRoom(live.id), liveIdentity(live.id, id));
+        const lock = action === 'mute';
+        if (micLocked(live, id) !== lock) {
+          const previous = live.mutedGuests || [];
+          live.mutedGuests = lock ? [...previous, id] : previous.filter(guest => guest !== id);
+          try { await save(); }
+          catch (error) { live.mutedGuests = previous; throw error; }
+        }
+        const room = liveRoom(live.id), identity = liveIdentity(live.id, id);
+        if (lock) await livekit.mute(room, identity);
+        else if (!livekit.connected || await livekit.connected(room, identity)) {
+          await livekit.promote(room, identity, { microphone:true });
+        }
         return;
       }
       case 'verse': {

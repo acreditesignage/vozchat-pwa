@@ -28,10 +28,11 @@ function setup(options = {}) {
     async connected(room, identity) {
       return connections.get(identity)?.room === room;
     },
-    async promote(room, identity) {
+    async promote(room, identity, { microphone = true } = {}) {
       const connection = connections.get(identity);
       if (connection?.room !== room) throw new Error('participant absent');
       connection.canPublish = true;
+      connection.canPublishMicrophone = microphone;
     },
     async restrict(room, identity) {
       const connection = connections.get(identity);
@@ -39,7 +40,7 @@ function setup(options = {}) {
     },
     async mute(room, identity) {
       const connection = connections.get(identity);
-      if (connection?.room === room) connection.muted = true;
+      if (connection?.room === room) Object.assign(connection, { muted:true, canPublishMicrophone:false });
     },
     async close(room) {
       closedRooms.add(room);
@@ -247,6 +248,28 @@ test('publishing authorization serializes with an in-flight host removal', async
   await Promise.all([heartbeat, removal]);
   assert.equal(session.connection.canPublish, false);
   assert.equal((await context.request('GET', path, guest)).data.live.role, 'viewer');
+});
+
+test('only the host can lock a guest microphone across reconnection, without removing the guest', async () => {
+  const { create, connect, request, disconnect } = setup();
+  const live = await create();
+  const route = '/' + live.id;
+  await connect(live.id, guest);
+  await request('POST', route + '/request', guest);
+  await request('POST', route + '/approve', host, { profileId:guest.id });
+  const original = await connect(live.id, guest);
+  assert.equal((await request('POST', route + '/mute', guest, { profileId:guest.id })).status, 403);
+  assert.equal((await request('POST', route + '/mute', host, { profileId:guest.id })).status, 200);
+  disconnect(original.connection);
+  const rejoined = await connect(live.id, guest);
+  const muted = await request('POST', route + '/heartbeat', guest);
+  assert.equal(muted.data.live.role, 'guest');
+  assert.equal(muted.data.live.micLocked, true);
+  assert.equal(rejoined.connection.canPublish, true);
+  assert.equal(rejoined.connection.canPublishMicrophone, false);
+  assert.equal((await request('POST', route + '/unmute', host, { profileId:guest.id })).status, 200);
+  assert.equal((await request('POST', route + '/heartbeat', guest)).data.live.micLocked, false);
+  assert.equal(rejoined.connection.canPublishMicrophone, true);
 });
 
 test('a failed stage removal can be retried and is persisted before success', async () => {

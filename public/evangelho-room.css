@@ -133,6 +133,36 @@
   gap: .8rem;
 }
 
+.ev-room .evr-screens {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: .5rem;
+}
+
+.ev-room .evr-screens figure {
+  min-inline-size: 0;
+  overflow: hidden;
+  border: 1px solid var(--evr-line);
+  border-radius: var(--evr-radius);
+  background: var(--evr-surface);
+}
+
+.ev-room .evr-screens video {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  max-block-size: 56svh;
+  object-fit: contain;
+  background: #110d0b;
+}
+
+.ev-room .evr-screens figcaption {
+  padding: .35rem .65rem;
+  color: var(--evr-muted);
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+}
+
 .ev-room .evr-stage {
   position: relative;
   overflow: hidden;
@@ -454,4 +484,6 @@
   .ev-room .evr-tile:only-child { grid-column: 1 / -1; }
   .ev-room .evr-video { aspect-ratio: 3 / 4; min-block-size: 0; }
   .ev-room .evr-tile:only-child .evr-video { aspect-ratio: 4 / 5; max-block-size: min(48svh, 24rem); }
+  .ev-room .evr-tiles-many .evr-video,
+  .ev-room .evr-screens:not([hidden]) + .evr-stage .evr-video { aspect-ratio: 16 / 9; }
 }

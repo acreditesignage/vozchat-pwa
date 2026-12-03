@@ -1,4 +1,4 @@
-import { Room, RoomEvent, Track, createLocalAudioTrack, createLocalVideoTrack } from 'livekit-client';
+import { Room, RoomEvent, Track, createLocalAudioTrack, createLocalVideoTrack, createLocalScreenTracks } from 'livekit-client';
 import { DisconnectReason } from '@livekit/protocol';
 
 export function createBroadcastMixer(context, music) {
@@ -75,6 +75,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     <input data-share-link class="evr-share-input" aria-label="Link da live" readonly hidden>
     <div class="evr-layout">
       <div class="evr-main">
+        <section data-screens class="evr-screens" aria-label="Telas compartilhadas" hidden></section>
         <div class="evr-stage" aria-label="Palco">
           <div data-tiles class="evr-tiles"></div>
           <div data-stage-empty class="evr-stage-empty">Aguardando o vídeo do palco</div>
@@ -106,6 +107,10 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
           <button type="button" data-action="camera" aria-pressed="false" aria-label="Ligar câmera">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11v12H4zm11 4 5-3v10l-5-3"/><path class="evr-device-off" d="M3 3l18 18"/></svg>
             <span>Câmera</span>
+          </button>
+          <button type="button" data-action="screen" aria-pressed="false" aria-label="Compartilhar tela">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zm9 13v4m-4 0h8m-2-10-2-2-2 2m2-2v5"/></svg>
+            <span>Tela</span>
           </button>
           <p data-device-description hidden></p>
         </section>
@@ -184,6 +189,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
   let microphone = null;
   let voice = null;
   let camera = null;
+  let screen = null;
   let mixer = null;
   let mixedTrack = null;
   let mixerPublication = null;
@@ -234,16 +240,22 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     track.detach(binding.media);
     binding.media.pause();
     binding.media.remove();
+    if (binding.screenPanel) {
+      binding.screenPanel.remove();
+      data('screens').hidden = !data('screens').childElementCount;
+    }
   }
 
   function releaseDevices() {
     mediaEpoch++;
     detach(camera);
+    detach(screen);
     unpublish(camera);
+    unpublish(screen);
     unpublish(voice);
     unpublish(mixedTrack);
     mixer?.close();
-    camera = microphone = voice = mixer = mixedTrack = mixerPublication = null;
+    screen = camera = microphone = voice = mixer = mixedTrack = mixerPublication = null;
     if (alive) {
       action('music-toggle').textContent = 'Tocar música';
       action('music-toggle').setAttribute('aria-pressed', 'false');
@@ -342,11 +354,13 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       entry.figure.remove();
       tiles.delete(id);
     }
-    for (const { media, participantId, video } of attached.values()) {
+    for (const { media, participantId, video, screenPanel } of attached.values()) {
+      if (screenPanel) continue;
       const target = tiles.get(participantId)?.video;
       if (video && target && media.parentNode !== target) target.append(media);
       if (video && !target && media.parentNode) media.remove();
     }
+    data('tiles').classList.toggle('evr-tiles-many', present.size > 2);
     data('stage-empty').hidden = present.size > 0;
   }
 
@@ -360,7 +374,10 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       name.textContent = person.name || 'Participante';
       item.append(name);
       if (String(person.id) !== String(me?.id)) {
-        for (const [command, label] of entries) {
+        for (const [initialCommand, initialLabel] of entries) {
+          const release = initialCommand === 'mute' && person.micLocked;
+          const command = release ? 'unmute' : initialCommand;
+          const label = release ? 'Liberar microfone' : initialLabel;
           if (command === 'invite' && person.invited) continue;
           const button = doc.createElement('button');
           button.type = 'button';
@@ -398,18 +415,25 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     const role = ended ? null : live?.role;
     const publishing = role === 'host' || role === 'guest';
     const devicesReady = connected && publishReady && room?.localParticipant.permissions?.canPublish !== false;
+    const micLocked = role === 'guest' && live.micLocked;
     data('devices').hidden = !publishing;
     data('studio').hidden = role !== 'host';
     data('viewer').hidden = role !== 'viewer';
     const micOn = role === 'host' ? !!microphone?.active : !!voice && !voice.isMuted;
-    action('microphone').setAttribute('aria-label', micOn ? 'Desligar microfone' : 'Ligar microfone');
+    action('microphone').setAttribute('aria-label', micLocked ? 'Microfone silenciado pelo anfitrião' : micOn ? 'Desligar microfone' : 'Ligar microfone');
     action('microphone').setAttribute('aria-pressed', String(micOn));
-    action('microphone').disabled = !devicesReady || busyDevices.has('microphone');
+    action('microphone').disabled = !devicesReady || micLocked || busyDevices.has('microphone');
     action('camera').setAttribute('aria-label', camera ? 'Desligar câmera' : 'Ligar câmera');
     action('camera').setAttribute('aria-pressed', String(!!camera));
     action('camera').disabled = !devicesReady || busyDevices.has('camera');
-    data('device-description').hidden = devicesReady;
-    data('device-description').textContent = 'Aguardando conexão com o palco…';
+    const screenSupported = typeof view.navigator.mediaDevices?.getDisplayMedia === 'function';
+    action('screen').disabled = !devicesReady || !screenSupported || busyDevices.has('screen');
+    action('screen').setAttribute('aria-label', screen ? 'Parar de compartilhar tela' : 'Compartilhar tela');
+    action('screen').setAttribute('aria-pressed', String(!!screen));
+    action('screen').title = screenSupported ? action('screen').getAttribute('aria-label') : 'Este navegador não permite compartilhar a tela.';
+    data('device-description').hidden = devicesReady && !micLocked && screenSupported;
+    data('device-description').textContent = micLocked ? 'Microfone silenciado pelo anfitrião.' : !devicesReady
+      ? 'Aguardando conexão com o palco…' : 'Este navegador não permite compartilhar a tela.';
     action('request').hidden = !!live?.invited || !!live?.requested;
     action('accept').hidden = !live?.invited;
     data('requested').hidden = !live?.requested || !!live?.invited;
@@ -429,6 +453,11 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       publishReady = false;
       if (live.role === 'viewer') releaseDevices();
     }
+    if (live.role === 'guest' && live.micLocked && voice) {
+      const previousVoice = voice;
+      voice = null;
+      unpublish(previousVoice);
+    }
     data('title').textContent = live.title || 'Transmissão';
     data('host').textContent = live.host?.name || '';
     data('verse').hidden = !live.verse;
@@ -440,7 +469,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     if (previousRole && previousRole !== live.role && live.role !== 'viewer' && !changing) void heartbeat();
   }
 
-  function attach(track, participant, local = false) {
+  function attach(track, participant, local = false, source = track.source) {
     if (!alive || ended || attached.has(track)) return;
     const video = track.kind === Track.Kind.Video;
     const media = track.attach();
@@ -449,7 +478,15 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
     if (video || local) media.muted = true;
     const participantId = profileIdFor(participant);
     attached.set(track, { media, participantId, video });
-    if (video) {
+    if (video && source && source === Track.Source.ScreenShare) {
+      const panel = doc.createElement('figure');
+      const caption = doc.createElement('figcaption');
+      caption.textContent = 'Tela de ' + (participant.name || live.stage.find(person => String(person.id) === participantId)?.name || 'participante');
+      panel.append(media, caption);
+      attached.get(track).screenPanel = panel;
+      data('screens').append(panel);
+      data('screens').hidden = false;
+    } else if (video) {
       const target = tiles.get(participantId)?.video;
       if (target) target.append(media);
     } else {
@@ -513,7 +550,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       if (!alive || ended) return;
       current = new Room({ adaptiveStream: true, dynacast: true });
       room = current;
-      current.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => attach(track, participant));
+      current.on(RoomEvent.TrackSubscribed, (track, publication, participant) => attach(track, participant, false, publication?.source));
       current.on(RoomEvent.TrackUnsubscribed, detach);
       current.on(RoomEvent.TrackMuted, (publication, participant) => {
         const binding = attached.get(publication.track);
@@ -535,6 +572,11 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
         if (track === voice) {
           stopTrack(voice);
           voice = null;
+        }
+        if (track === screen) {
+          detach(screen);
+          stopTrack(screen);
+          screen = null;
         }
         renderControls();
       });
@@ -617,6 +659,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
         accept: 'Convite aceito. Você pode escolher seus dispositivos.',
         remove: 'Participante voltou à plateia.',
         mute: 'Microfone do participante silenciado.',
+        unmute: 'O participante já pode ligar o microfone.',
       };
       feedback(confirmations[name]);
     } catch (error) {
@@ -655,10 +698,11 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
   }
 
   async function useStageDevice(name, operation) {
-    if (!alive || !connected || !publishReady || busyDevices.has(name) || live?.role === 'viewer') return;
+    const allowed = () => live?.role !== 'viewer' && (name !== 'microphone' || !live?.micLocked);
+    if (!alive || !connected || !publishReady || busyDevices.has(name) || !allowed()) return;
     const current = room;
     const epoch = mediaEpoch;
-    const valid = () => alive && mediaEpoch === epoch && room === current && live?.role !== 'viewer';
+    const valid = () => alive && mediaEpoch === epoch && room === current && allowed();
     busyDevices.add(name);
     renderControls();
     feedback();
@@ -765,6 +809,34 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       } catch (error) {
         stopTrack(track);
         if (camera === track) camera = null;
+        throw error;
+      }
+    });
+  }
+
+  function stopScreenSharing() {
+    const previous = screen;
+    screen = null;
+    detach(previous);
+    unpublish(previous);
+    if (alive) renderControls();
+  }
+
+  function toggleScreenSharing() {
+    return useStageDevice('screen', async (current, valid) => {
+      if (screen) return stopScreenSharing();
+      const [track] = await createLocalScreenTracks({ audio:false });
+      if (!valid()) return track.stop();
+      screen = track;
+      track.mediaStreamTrack.addEventListener('ended', () => {
+        if (screen === track) stopScreenSharing();
+      }, { once:true });
+      try {
+        await current.localParticipant.publishTrack(track, { source:Track.Source.ScreenShare });
+        if (valid() && screen === track) attach(track, current.localParticipant, true, Track.Source.ScreenShare);
+        else await current.localParticipant.unpublishTrack(track);
+      } catch (error) {
+        if (screen === track) stopScreenSharing();
         throw error;
       }
     });
@@ -936,6 +1008,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
         break;
       case 'microphone': void toggleMicrophone(); break;
       case 'camera': void toggleCamera(); break;
+      case 'screen': void toggleScreenSharing(); break;
       case 'music-toggle': toggleMusic(); break;
       case 'end': data('end-confirm').hidden = false; button.hidden = true; break;
       case 'cancel-end': data('end-confirm').hidden = true; action('end').hidden = false; break;
@@ -947,6 +1020,7 @@ export function mountEvangelhoRoom({ root, liveId, api, me, onExit }) {
       case 'request':
       case 'accept': void change(name); break;
       case 'mute':
+      case 'unmute':
       case 'remove':
       case 'invite':
       case 'approve': if (profileId) void change(name, { profileId }); break;

@@ -363,9 +363,10 @@ async function evangelhoParticipant(room, identity) {
   catch (error) { if (providerMissing(error)) return null; throw error; }
 }
 
-const evangelhoPermission = canPublish => ({
+const evangelhoPermission = (canPublish, microphone = true) => ({
   canSubscribe:true, canPublish, canPublishData:false,
-  canPublishSources: canPublish ? [TrackSource.CAMERA, TrackSource.MICROPHONE] : []
+  canPublishSources: canPublish ? [TrackSource.CAMERA, TrackSource.SCREEN_SHARE,
+    ...(microphone ? [TrackSource.MICROPHONE] : [])] : []
 });
 
 const evangelhoDeps = { getState:() => db, save, findUser:id => db.users.find(user => user.id === id), profile:evangelhoProfile };
@@ -386,11 +387,14 @@ const evangelhoLives = createLiveApi({ ...evangelhoDeps,
     async connected(room, identity) {
       return Boolean(await evangelhoParticipant(room, identity));
     },
-    async promote(room, identity) {
+    async promote(room, identity, { microphone = true } = {}) {
       const participant = await evangelhoParticipant(room, identity);
       if (!participant) throw new Error('Participante desconectado da transmissão.');
-      if (!participant.permission?.canPublish) {
-        await livekitRoomService.updateParticipant(room, identity, { permission:evangelhoPermission(true) });
+      const permission = evangelhoPermission(true, microphone);
+      const sources = participant.permission?.canPublishSources || [];
+      if (!participant.permission?.canPublish || sources.length !== permission.canPublishSources.length
+          || permission.canPublishSources.some(source => !sources.includes(source))) {
+        await livekitRoomService.updateParticipant(room, identity, { permission });
       }
     },
     async restrict(room, identity) {
@@ -406,11 +410,15 @@ const evangelhoLives = createLiveApi({ ...evangelhoDeps,
     },
     async mute(room, identity) {
       const participant = await evangelhoParticipant(room, identity);
-      for (const track of participant?.tracks || []) {
-        if (track.source === TrackSource.MICROPHONE && !track.muted) {
-          await livekitRoomService.mutePublishedTrack(room, identity, track.sid, true);
+      try {
+        if (participant) {
+          await livekitRoomService.updateParticipant(room, identity, { permission:evangelhoPermission(true, false) });
+        } else if (livekitCloud) {
+          const revokeTokenTs = BigInt(Math.floor(Date.now() / 1000));
+          await livekitRoomService.removeParticipant(room, identity, { revokeTokenTs });
         }
       }
+      catch (error) { if (!providerMissing(error)) throw error; }
     }
   }
 });
