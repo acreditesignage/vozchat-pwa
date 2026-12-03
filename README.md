@@ -20,6 +20,14 @@ Acesse http://localhost:3000 em seu computador. Crie duas contas em navegadores 
 4. Gere um domínio HTTPS no Railway e use-o para instalar o PWA e utilizar o microfone nos celulares.
 5. Use **uma instância** do serviço. O banco JSON e os eventos SSE não são adequados para múltiplas réplicas sem banco externo e pub/sub.
 
+## Lives e vídeos curtos
+
+Use `/evangelho` para experimentar o novo feed e `/chat` para abrir as conversas. `EVANGELHO_ENABLED=1` torna o feed a entrada padrão em `/app`. Os convites e as notificações do chat continuam usando seus links existentes.
+
+- Lives em produção usam LiveKit Cloud, com `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET`. O serviço revoga tokens de quem sai do palco. `EVANGELHO_STAGE_LIMIT` define o número de pessoas no palco, incluindo o anfitrião. O valor inicial é 8.
+- Em produção, configure `EVANGELHO_S3_ENDPOINT`, `EVANGELHO_S3_BUCKET`, `EVANGELHO_S3_ACCESS_KEY` e `EVANGELHO_S3_SECRET_KEY` para publicar vídeos. `EVANGELHO_S3_REGION` tem padrão `auto`. Endereços de bucket por subdomínio são o padrão. Use `EVANGELHO_S3_PATH_STYLE=1` para servidores que usam o nome do bucket no caminho. Em desenvolvimento, o app pode guardar os arquivos no `DATA_DIR` local. O contêiner inclui FFmpeg e ffprobe para validar e normalizar os vídeos.
+- A biblioteca traz três faixas instrumentais originais do VozChat, empacotadas com o aplicativo para ficarem disponíveis no estúdio desde a instalação. O texto da **Bíblia Livre** é de Diego Santos, Mario Sérgio e Marco Teles, © 2018, [CC BY 3.0 Brasil](https://creativecommons.org/licenses/by/3.0/br/). O app usa a [edição distribuída pelo eBible.org](https://ebible.org/find/details.php?id=porbr2018), com o texto de cada versículo preservado e referências exibidas em português.
+
 ## Funcionalidades
 
 - Login/cadastro com senha protegida por `scrypt` e sessão em cookie `HttpOnly, SameSite=Strict, Secure` sobre HTTPS.

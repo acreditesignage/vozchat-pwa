@@ -9,6 +9,10 @@ import { TrackSource } from '@livekit/protocol';
 import { fileURLToPath } from 'node:url';
 import {newNeonGame,beginNeonGame,neonMove,neonTick,viewNeonGame} from './public/neon-maze-engine.js';
 import {createBombGame,startBombGame,moveBombGame,placeBomb,tickBombGame,bombView} from './public/bomb-arena-engine.js';
+import { createLiveApi } from './evangelho-live.js';
+import { createClipsApi } from './evangelho-clips.js';
+import { handleLibrary, resolvePassage } from './evangelho-library.js';
+import { createEvangelhoObjectStore } from './evangelho-object-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATIC = path.join(ROOT, 'public');
@@ -42,6 +46,7 @@ const ALLOWED_FILES = {
 };
 
 const PORT = Number(process.env.PORT || 3000);
+const EVANGELHO_ENABLED = process.env.EVANGELHO_ENABLED === '1';
 fs.mkdirSync(AUDIO, { recursive: true });
 fs.mkdirSync(FILES, { recursive: true });
 const DATA_FILE = path.join(DATA, 'database.json');
@@ -66,9 +71,11 @@ const LIVEKIT_URL = normalizeLivekitUrl(process.env.LIVEKIT_URL);
 const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || '';
 const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || '';
 const livekitConfigured = /^wss:\/\/[^\s/]+$/i.test(LIVEKIT_URL) && !!LIVEKIT_API_KEY && !!LIVEKIT_API_SECRET;
+const livekitCloud = livekitConfigured && new URL(LIVEKIT_URL).hostname.endsWith('.livekit.cloud');
 const livekitRoomService = livekitConfigured
   ? new RoomServiceClient(LIVEKIT_URL.replace(/^wss:/,'https:'),LIVEKIT_API_KEY,LIVEKIT_API_SECRET)
   : null;
+const livekitOrigins = livekitConfigured ? ` ${LIVEKIT_URL.replace(/^wss:/,'https:')} ${LIVEKIT_URL}` : '';
 async function revokeLivekitMember(roomId,userId){
   if(!livekitRoomService)return;
   try{
@@ -342,6 +349,73 @@ function allocateIsolatedPublicId(){
 }
 function avatarUrl(u){return u?.avatarId?'/api/avatars/'+u.id:null;}
 function safeUser(u) { return {id:u.id,name:u.name,username:u.username,publicId:u.publicId,avatarUrl:avatarUrl(u)}; }
+
+function evangelhoProfile(user) {
+  return { id:user.id, name:user.name, publicId:user.publicId, avatarUrl:avatarUrl(user) };
+}
+
+function providerMissing(error) {
+  return error.code === 'not_found' || error.status === 404 || error.statusCode === 404;
+}
+
+async function evangelhoParticipant(room, identity) {
+  try { return await livekitRoomService.getParticipant(room, identity); }
+  catch (error) { if (providerMissing(error)) return null; throw error; }
+}
+
+const evangelhoPermission = canPublish => ({
+  canSubscribe:true, canPublish, canPublishData:false,
+  canPublishSources: canPublish ? [TrackSource.CAMERA, TrackSource.MICROPHONE] : []
+});
+
+const evangelhoDeps = { getState:() => db, save, findUser:id => db.users.find(user => user.id === id), profile:evangelhoProfile };
+const evangelhoLives = createLiveApi({ ...evangelhoDeps,
+  read:async req => JSON.parse((await body(req)).toString('utf8') || '{}'), resolvePassage,
+  stageLimit:Number(process.env.EVANGELHO_STAGE_LIMIT || 8),
+  livekit: {
+    configured:livekitConfigured && (livekitCloud || process.env.NODE_ENV !== 'production'),
+    async token({ room, identity, name }) {
+      const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, { identity, name, ttl:'2m' });
+      token.addGrant({ roomJoin:true, room, ...evangelhoPermission(false) });
+      return { token:await token.toJwt(), url:LIVEKIT_URL };
+    },
+    async close(room) {
+      try { await livekitRoomService.deleteRoom(room); }
+      catch (error) { if (!providerMissing(error)) throw error; }
+    },
+    async connected(room, identity) {
+      return Boolean(await evangelhoParticipant(room, identity));
+    },
+    async promote(room, identity) {
+      const participant = await evangelhoParticipant(room, identity);
+      if (!participant) throw new Error('Participante desconectado da transmissão.');
+      if (!participant.permission?.canPublish) {
+        await livekitRoomService.updateParticipant(room, identity, { permission:evangelhoPermission(true) });
+      }
+    },
+    async restrict(room, identity) {
+      try {
+        if (livekitCloud) {
+          const revokeTokenTs = BigInt(Math.floor(Date.now() / 1000));
+          await livekitRoomService.removeParticipant(room, identity, { revokeTokenTs });
+        } else {
+          await livekitRoomService.updateParticipant(room, identity, { permission:evangelhoPermission(false) });
+        }
+      }
+      catch (error) { if (!providerMissing(error)) throw error; }
+    },
+    async mute(room, identity) {
+      const participant = await evangelhoParticipant(room, identity);
+      for (const track of participant?.tracks || []) {
+        if (track.source === TrackSource.MICROPHONE && !track.muted) {
+          await livekitRoomService.mutePublishedTrack(room, identity, track.sid, true);
+        }
+      }
+    }
+  }
+});
+const evangelhoClips = createClipsApi({ ...evangelhoDeps, dataDir:DATA,
+  objectStore:await createEvangelhoObjectStore(process.env), allowLocal:process.env.NODE_ENV !== 'production' });
 function roomView(r,uid) { const last=[...db.messages].reverse().find(m=>m.roomId===r.id); const peer=r.directKey?db.users.find(u=>u.id!==uid&&r.members.includes(u.id)):null; return {id:r.id,name:peer?.name||r.name,peerId:peer?.publicId||null,avatarUrl:avatarUrl(peer),isDirect:!!r.directKey,isOwner:r.owner===uid,createdAt:r.createdAt,members:r.members.length,owner:r.owner,inviteUrl:r.directKey?null:`/app?join=${encodeURIComponent(r.id)}.${r.secret}`,last:last?{type:last.type,text:last.text||'',fileName:last.fileName||'',createdAt:last.createdAt,senderName:last.senderName}:null}; }
 function member(uid,rid) { const r=db.rooms.find(r=>r.id===rid); return r && !r.inactive && r.members.includes(uid) ? r : null; }
 function canPlayInRoom(room){
@@ -444,7 +518,30 @@ async function purgeGroupMedia(audios,files) {
 }
 async function sendMsg(room,user,type,extra) { const msg={id:id(),roomId:room.id,senderId:user.id,senderName:user.name,type,createdAt:new Date().toISOString(),...extra}; db.messages.push(msg); await save(); push(room.members,'message',msg); void notifyMembers(room,user,msg).catch(e=>console.warn('Push error',e?.message)); for(const uid of room.members)push([uid],'room',roomView(room,uid)); return msg; }
 function contentType(ext) { return {'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json','.ico':'image/x-icon'}[ext]||'application/octet-stream'; }
-async function staticFile(req,res,url) { const name=url.pathname==='/talk'?'/talk.html':(url.pathname==='/'||url.pathname==='/app'?'/index.html':url.pathname); const decoded=decodeURIComponent(name); const absolute=path.resolve(STATIC,'.'+decoded); if(!(absolute===STATIC || absolute.startsWith(STATIC+path.sep))) return error(res,403,'Acesso negado.'); let st; try{st=await fsp.stat(absolute);}catch{return error(res,404,'Não encontrado.');} if(!st.isFile()) return error(res,404,'Não encontrado.'); res.writeHead(200,{'Content-Type':contentType(path.extname(absolute)),'Cache-Control':(decoded==='/index.html'||decoded==='/app'||decoded==='/talk'||decoded.endsWith('.js')||decoded.endsWith('.css'))?'no-cache':'public, max-age=3600','X-Content-Type-Options':'nosniff'}); fs.createReadStream(absolute).pipe(res); }
+const CHAT_PARAMETERS = ['join', 'open', 'talk', 'call', 'identity', 'add', 'requests', 'play'];
+function appAsset(url) {
+  if (url.pathname === '/evangelho') return '/evangelho.html';
+  if (url.pathname === '/chat') return '/index.html';
+  if (url.pathname === '/talk') return '/talk.html';
+  if (url.pathname === '/' || url.pathname === '/app') {
+    const chatLink = CHAT_PARAMETERS.some(parameter => url.searchParams.has(parameter));
+    return EVANGELHO_ENABLED && !chatLink ? '/evangelho.html' : '/index.html';
+  }
+  return url.pathname;
+}
+async function staticFile(req,res,url) {
+  const decoded = decodeURIComponent(appAsset(url));
+  const absolute = path.resolve(STATIC,'.'+decoded);
+  if (absolute !== STATIC && !absolute.startsWith(STATIC+path.sep)) return error(res,403,'Acesso negado.');
+  const file = await fsp.stat(absolute).catch(() => null);
+  if (!file?.isFile()) return error(res,404,'Não encontrado.');
+  const extension = path.extname(absolute);
+  res.writeHead(200, { 'Content-Type':contentType(extension),
+    'Cache-Control':['.html','.js','.css','.webmanifest'].includes(extension) ? 'no-cache' : 'public, max-age=3600',
+    'X-Content-Type-Options':'nosniff' });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(absolute).pipe(res);
+}
 const loginAttempts = new Map();
 const contactAttempts=new Map();
 function limitContactSearch(userId){
@@ -549,6 +646,17 @@ async function api(req,res,url) {
   }
   const u=userFrom(req);
   if(!u) return error(res,401,'Faça login para continuar.');
+  if (p.startsWith('/api/evangelho/')) {
+    const context = { req, res, url, user:u, json, error };
+    if (await evangelhoLives.handle(context) || await evangelhoClips.handle(context)
+        || await handleLibrary({ ...context, serveBlob })) return;
+    const match = /^\/api\/evangelho\/profiles\/([1-9][0-9]{1,79})$/.exec(p);
+    if (match && method === 'GET') {
+      const person = db.users.find(profile => profile.publicId === match[1]);
+      if (person) return json(res, 200, { profile:evangelhoProfile(person) });
+    }
+    return error(res, 404, 'Não encontrado.');
+  }
   if(method==='POST'&&p==='/api/logout') { const token=cookie(req).vozchat_session; db.sessions=db.sessions.filter(s=>s.hash!==sha(token||'')); await save(); return json(res,200,{ok:true},{'Set-Cookie':sessionCookie(req,'',0)}); }
   if(method==='GET'&&p==='/api/bootstrap') return json(res,200,{user:safeUser(u),identities:identitiesView(u),rooms:db.rooms.filter(r=>!r.inactive&&r.members.includes(u.id)).map(r=>roomView(r,u.id))});
   if(method==='GET'&&p==='/api/identities')return json(res,200,{identities:identitiesView(u)});
@@ -1333,13 +1441,16 @@ async function deactivateDirectRoom(room){
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
   res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud${livekitOrigins}; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`);
   try{const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);if(url.pathname.startsWith('/api/'))await api(req,res,url); else if(req.method==='GET'||req.method==='HEAD')await staticFile(req,res,url); else error(res,405,'Método não permitido.');}
   catch(err){ if(!res.headersSent) { const status=err.status|| (err instanceof SyntaxError?400:500); console.error(status===500?err.message:'');error(res,status,status===500?'Erro interno no servidor.':err.message); } }
 });
 if(process.env.NODE_ENV==='production'&&!pool)throw new Error('DATABASE_URL ausente: não é seguro usar armazenamento temporário em produção.');
 await startStorage();
 await ensurePublicIds();
+setInterval(() => {
+  void evangelhoLives.reap().catch(() => console.warn('Falha ao encerrar transmissões expiradas.'));
+}, 15000).unref();
 
 // FlowTalk AO VIVO: frames PCM mono 16 kHz por WebSocket, sem gravação nem persistência.
 const talkWss=new WebSocketServer({noServer:true,maxPayload:4096,perMessageDeflate:false});

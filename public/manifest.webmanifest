@@ -1,7 +1,7 @@
 {
-  "name": "VozChat — Chat e Mensagens de Voz",
+  "name": "VozChat — Lives e vídeos",
   "short_name": "VozChat",
-  "description": "Mensagens e áudios em conversas privadas, em tempo real.",
+  "description": "Pregações ao vivo, vídeos curtos e conversas no VozChat.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",

@@ -8,9 +8,10 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test tests/*.test.js",
-    "postinstall": "npm run build:livekit && npm run build:calls && npm test",
+    "postinstall": "npm run build:livekit && npm run build:calls && npm run build:evangelho && npm test",
     "build:livekit": "esbuild public/livekit-radio.js --bundle --minify --format=esm --platform=browser --target=es2020 --outfile=public/livekit.bundle.js",
-    "build:calls": "esbuild public/call-client.js --bundle --minify --format=esm --platform=browser --target=es2020 --outfile=public/call.bundle.js"
+    "build:calls": "esbuild public/call-client.js --bundle --minify --format=esm --platform=browser --target=es2020 --outfile=public/call.bundle.js",
+    "build:evangelho": "esbuild public/evangelho-room.js --bundle --minify --format=esm --platform=browser --target=es2022 --outfile=public/evangelho-room.bundle.js"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -22,6 +23,7 @@
     "livekit-client": "^2.23.0",
     "livekit-server-sdk": "^2.19.1",
     "esbuild": "^0.25.12",
-    "@livekit/protocol": "^1.53.0"
+    "@livekit/protocol": "^1.53.0",
+    "@aws-sdk/client-s3": "^3.1184.0"
   }
 }

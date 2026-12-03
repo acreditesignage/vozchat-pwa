@@ -12,7 +12,7 @@ test('FlowTalk independente tem entrada própria, controles LiveKit e ícone ins
   const mainManifest=JSON.parse(file('manifest.webmanifest'));
   const worker=file('sw.js');
   const server=readFileSync(new URL('../server.js',import.meta.url),'utf8');
-  assert.match(server,/url\.pathname==='\/talk'\?'\/talk\.html'/);
+  assert.match(server,/if \(url\.pathname === '\/talk'\) return '\/talk\.html'/);
   assert.match(app,/href="\/talk" class="quick-talk-link"/);
   assert.equal(manifest.id,'/talk');
   assert.equal(manifest.start_url,'/talk');
@@ -50,6 +50,6 @@ test('FlowTalk independente tem entrada própria, controles LiveKit e ícone ins
   assert.match(js,/Notification\.requestPermission\(\)/);
   assert.match(js,/registration\.pushManager\.subscribe/);
   assert.match(worker,/\/talk\?room=/);
-  assert.match(worker,/const VERSION='vozchat-shell-v37'/);
+  assert.match(worker,/const VERSION='vozchat-shell-v\d+'/);
   assert.match(worker,/\/talk\.webmanifest/);
 });

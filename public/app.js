@@ -49,7 +49,7 @@ $('#authSwitch').addEventListener('click',()=>authMode(!isRegister));
 $('#authForm').addEventListener('submit',async e=>{e.preventDefault();const btn=$('#authSubmit');btn.disabled=true;try {const creating=isRegister;deferContactInviteUntilWelcome=creating&&validAddContactParam;const result=await api(creating?'/api/register':'/api/login',{method:'POST',data:creating?{name:$('#realName').value,password:$('#password').value}:{username:$('#username').value,password:$('#password').value}});$('#password').value='';await start();if(creating&&result.user?.publicId){$('#welcomePublicId').textContent=result.user.publicId;openDialog('welcomeDialog');
     if(deferContactInviteUntilWelcome){
       $('#welcomeDialog').addEventListener('close',()=>{
-        history.replaceState({},'', '/app');
+        history.replaceState({},'', '/chat');
         openContactDialog(addContactParam);
       },{once:true});
     }
@@ -65,16 +65,16 @@ async function start() {let data;try {data=await api('/api/bootstrap');}catch{sh
       location.replace(to.pathname+to.search+to.hash);return;
     }catch(e){toast('O perfil do link não pertence a esta conta.');}
   }
-  sortRooms();loadFavoriteRooms();$('#auth').hidden=true;$('#app').hidden=false;$('#meName').textContent=me.name;renderIdentities();playHistory.sync();$('#meUsername').textContent='ID '+(me.publicId||me.username);paintAvatar($('#meAvatar'),me.name,me.avatarUrl);updateWhatsAppInvites();renderRooms();await refreshContactRequests();connectEvents();void autoRestoreNotifications();if(openParam && rooms.some(r=>r.id===openParam)){await openRoom(openParam);history.replaceState({},'', '/app');if(talkParam==='1')void openLiveRadio();}void syncPendingCalls();
+  sortRooms();loadFavoriteRooms();$('#auth').hidden=true;$('#app').hidden=false;$('#meName').textContent=me.name;renderIdentities();playHistory.sync();$('#meUsername').textContent='ID '+(me.publicId||me.username);paintAvatar($('#meAvatar'),me.name,me.avatarUrl);updateWhatsAppInvites();renderRooms();await refreshContactRequests();connectEvents();void autoRestoreNotifications();if(openParam && rooms.some(r=>r.id===openParam)){await openRoom(openParam);history.replaceState({},'', '/chat');if(talkParam==='1')void openLiveRadio();}void syncPendingCalls();
   if(requestsParam==='1'){
-    history.replaceState({},'', '/app');
+    history.replaceState({},'', '/chat');
     $('#pendingContactsButton').click();
   }
   if(validAddContactParam&&!deferContactInviteUntilWelcome){
-    history.replaceState({},'', '/app');
+    history.replaceState({},'', '/chat');
     openContactDialog(addContactParam);
   }
-  if(joinParam){try{const joined=await api('/api/rooms/join',{method:'POST',data:{invite:joinParam}});upsertRoom(joined.room);history.replaceState({},'', '/app');await openRoom(joined.room.id);toast('Você entrou na conversa!');}catch(err){toast(err.message);}}
+  if(joinParam){try{const joined=await api('/api/rooms/join',{method:'POST',data:{invite:joinParam}});upsertRoom(joined.room);history.replaceState({},'', '/chat');await openRoom(joined.room.id);toast('Você entrou na conversa!');}catch(err){toast(err.message);}}
   void checkPendingPlayInvites();
 }
 function paintAvatar(element,name,url){
@@ -2005,11 +2005,11 @@ async function switchIdentity(id,button){
     if(localStorage.getItem('vozchat_push_uid')===previousId)
       localStorage.setItem('vozchat_push_uid',id);
     localStorage.setItem('vozchat_identity_changed',Date.now()+':'+id);
-    location.assign('/app');
+    location.assign('/chat');
   }catch(err){toast(err.message);button.disabled=false;}
 }
 window.addEventListener('storage',event=>{
-  if(event.key==='vozchat_identity_changed'&&me)location.replace('/app');
+  if(event.key==='vozchat_identity_changed'&&me)location.replace('/chat');
 });
 $('#identityMenuButton').addEventListener('click',()=>{
   renderIdentities();openDialog('identitiesDialog');
